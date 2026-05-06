@@ -61,16 +61,28 @@ func main() {
 	}
 	defer conn.Close()
 
-	if err := messaging.Subscribe(ch, messaging.TaskExchange, messaging.QueueAuditTaskEvents, func(msg messaging.Message) {
+	handleAuditEvent := func(msg messaging.Message) {
 		slog.Info("audit: received event", "type", msg.Type)
 		if err := pushToLoki(lokiURL, msg.Type, msg.Payload); err != nil {
 			slog.Error("audit: loki push", "err", err)
 		}
-	}); err != nil {
-		log.Fatal("rabbit subscribe:", err)
 	}
 
-	slog.Info("audit service listening", "exchange", messaging.TaskExchange)
+	if err := messaging.Subscribe(ch, messaging.TaskExchange, messaging.QueueAuditTaskEvents, handleAuditEvent); err != nil {
+		log.Fatal("rabbit subscribe task.events:", err)
+	}
+	if err := messaging.Subscribe(ch, messaging.CaptchaExchange, messaging.QueueAuditCaptchaEvents, handleAuditEvent); err != nil {
+		log.Fatal("rabbit subscribe captcha.events:", err)
+	}
+	if err := messaging.Subscribe(ch, messaging.UserExchange, messaging.QueueAuditUserEvents, handleAuditEvent); err != nil {
+		log.Fatal("rabbit subscribe user.events:", err)
+	}
+
+	slog.Info("audit service listening", "exchanges", []string{
+		messaging.TaskExchange,
+		messaging.CaptchaExchange,
+		messaging.UserExchange,
+	})
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit

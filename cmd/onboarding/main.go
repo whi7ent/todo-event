@@ -51,6 +51,7 @@ func main() {
 	defer conn.Close()
 
 	if err := messaging.DeclareTopology(ch, []messaging.Binding{
+		{Exchange: messaging.UserExchange, Queue: messaging.QueueAuditUserEvents},
 		{Exchange: messaging.UserExchange, Queue: messaging.QueueWelcomeUserEvents},
 		{Exchange: messaging.UserExchange, Queue: messaging.QueueCreditUserEvents},
 		{Exchange: messaging.UserExchange, Queue: messaging.QueueAuthenUserEvents},

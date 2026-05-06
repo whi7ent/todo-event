@@ -21,7 +21,7 @@ func NewProjectionHandler(repo *MongoRepository) func(context.Context, event.Eve
 				return result.Error()
 			}
 		case domain.EventVerified:
-			result := repo.MarkVerified(ctx, challenge.ID)
+			result := repo.MarkVerified(ctx, challenge)
 			if result.IsError() {
 				return result.Error()
 			}

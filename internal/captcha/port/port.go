@@ -19,7 +19,7 @@ type Repository interface {
 	Append(ctx context.Context, aggregateID bson.ObjectID, eventType string, payload any) mo.Result[struct{}]
 	SaveChallenge(ctx context.Context, c domain.Challenge) mo.Result[struct{}]
 	FindChallenge(ctx context.Context, id bson.ObjectID) mo.Result[domain.Challenge]
-	MarkVerified(ctx context.Context, id bson.ObjectID) mo.Result[struct{}]
+	MarkVerified(ctx context.Context, c domain.Challenge) mo.Result[struct{}]
 }
 
 type Publisher interface {

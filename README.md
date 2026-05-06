@@ -8,10 +8,10 @@ Modular monolith with Ports & Adapters architecture, append-only persistence, an
 |---|---|---|
 | `cmd/api` | `3000` | Auth (`/auth/*`), tasks (`/tasks/*`), health (`/health`). Consumes `user.activated` to create credentials. MongoDB. |
 | `cmd/onboarding` | `3002` | User registration & onboarding flow (`/users/*`). Publishes `user.events`; consumes `credit.results`. **MySQL** (per-service database). |
-| `cmd/captcha` | `3010` | Captcha challenge issue + verify (`/captcha/*`). |
+| `cmd/captcha` | `3010` | Captcha challenge issue + verify (`/captcha/*`). Publishes `captcha.events` for audit. MongoDB. |
 | `cmd/welcome` | — | Logs the four onboarding milestones from `user.events`. |
 | `cmd/credit` | — | Scores users on `user.email_verified` and publishes to `credit.results`. |
-| `cmd/audit` | — | Forwards `task.events` to Loki. |
+| `cmd/audit` | — | Forwards `task.events`, `captcha.events`, and `user.events` to Loki. |
 
 ## Architecture
 
@@ -40,6 +40,8 @@ HTTP from the browsers, fanout pub/sub over RabbitMQ between services, **per-ser
    ║                              RabbitMQ                                        ║
    ║                                                                              ║
    ║  task.events    ─► audit.task.events           ─► cmd/audit                  ║
+   ║  captcha.events ─► audit.captcha.events        ─► cmd/audit                  ║
+   ║  user.events    ─► audit.user.events           ─► cmd/audit                  ║
    ║  user.events    ─► welcome.user.events         ─► cmd/welcome                ║
    ║                 ─► credit.user.events          ─► cmd/credit                 ║
    ║                 ─► authen.user.events          ─► cmd/api                    ║
@@ -169,40 +171,50 @@ Exposed ports:
 - Loki: `3100`
 - Grafana: `3001` (container `3000`)
 
-## Run Services (6 terminals)
+## Run Backend Services (6 terminals)
+
+Run each command in its own terminal:
 
 ```bash
 go run ./cmd/api          # :3000  auth, tasks, health
 go run ./cmd/onboarding   # :3002  user registration & onboarding
-go run ./cmd/captcha      # :3010  captcha challenges
+go run ./cmd/captcha      # :3010  captcha challenges; publishes captcha.events
 go run ./cmd/welcome      #        logs onboarding milestones
 go run ./cmd/credit       #        scores users on email-verified
-go run ./cmd/audit        #        forwards task events to Loki
+go run ./cmd/audit        #        forwards task + captcha + user events to Loki
 ```
 
-Each binary connects to MongoDB and RabbitMQ on startup; HTTP services additionally listen on the port shown above.
+Service dependencies:
+- `cmd/api`: MongoDB + RabbitMQ
+- `cmd/onboarding`: MySQL + RabbitMQ
+- `cmd/captcha`: MongoDB + RabbitMQ
+- `cmd/welcome`: RabbitMQ
+- `cmd/credit`: RabbitMQ
+- `cmd/audit`: RabbitMQ + Loki
 
-## Run Frontends (optional)
+## Run Frontends (2 terminals)
 
 ### Task UI
 
 ```bash
 cd web/vue
-bun run dev
+bun run dev -- --port 5173
 ```
+
+Open [http://localhost:5173](http://localhost:5173).
 
 ### Onboarding UI
 
 ```bash
 cd web/onboarding
-bun run dev
+bun run dev -- --port 5174
 ```
 
-Open [http://localhost:5173](http://localhost:5173).
+Open [http://localhost:5174](http://localhost:5174).
 
 ## Walk the onboarding flow
 
-With all six services and the onboarding UI running, open [http://localhost:5173](http://localhost:5173) and step through:
+With all six backend services and the onboarding UI running, open [http://localhost:5174](http://localhost:5174) and step through:
 
 1. **Register** — fill in name + email.
 2. **Captcha** — solve the math challenge.
@@ -248,6 +260,8 @@ Cross-domain events flow through RabbitMQ fanout exchanges with durable queues a
 | Exchange | Queue | Consumer |
 |---|---|---|
 | `task.events` | `audit.task.events` | `cmd/audit` |
+| `captcha.events` | `audit.captcha.events` | `cmd/audit` |
+| `user.events` | `audit.user.events` | `cmd/audit` |
 | `user.events` | `welcome.user.events` | `cmd/welcome` |
 | `user.events` | `credit.user.events` | `cmd/credit` |
 | `user.events` | `authen.user.events` | `cmd/api` (creates credential on `user.activated`) |
@@ -281,11 +295,18 @@ go run -tags 'mysql' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.19.1 \
 
 - Grafana: [http://localhost:3001](http://localhost:3001)
 - Loki datasource is provisioned from `provisioning/`.
-- Audit events are pushed by `cmd/audit` into Loki.
+- Audit events from `task.events`, `captcha.events`, and `user.events` are pushed by `cmd/audit` into Loki.
+- In Grafana Explore, query activation logs with `{service="audit", event_type="user.activated"}`.
+- In Grafana Explore, query captcha logs with `{service="audit", event_type=~"captcha.*"}`.
+- Successful captcha verification logs include `payload.duration_ms`; graph average verification time with:
+
+```logql
+avg_over_time({service="audit", event_type="captcha.verified"} | json | unwrap payload_duration_ms [5m])
+```
 
 ## Stop Everything
 
-Ctrl-C the six Go processes (and any frontends), then:
+Ctrl-C the six Go processes and the two frontend dev servers, then:
 
 ```bash
 docker compose down            # keeps volumes

@@ -58,9 +58,11 @@ func (s *Service) Verify(ctx context.Context, id bson.ObjectID, answer int) mo.R
 		return mo.Err[domain.Challenge](ErrChallengeNotFound)
 	}
 	challenge := found.MustGet()
+	now := time.Now()
+	durationMS := now.Sub(challenge.IssuedAt).Milliseconds()
 
 	if challenge.IsExpired() {
-		failed := domain.FailedPayload{ID: id, Reason: "expired"}
+		failed := domain.FailedPayload{ID: id, Reason: "expired", DurationMS: durationMS}
 		s.repo.Append(ctx, id, domain.EventFailed, failed)
 		s.publisher.Publish(ctx, event.Event{Type: domain.EventFailed, Payload: failed})
 		return mo.Err[domain.Challenge](ErrChallengeExpired)
@@ -69,7 +71,7 @@ func (s *Service) Verify(ctx context.Context, id bson.ObjectID, answer int) mo.R
 		return mo.Err[domain.Challenge](ErrChallengeAlreadyUsed)
 	}
 	if answer != challenge.Answer {
-		failed := domain.FailedPayload{ID: id, Reason: "incorrect"}
+		failed := domain.FailedPayload{ID: id, Reason: "incorrect", DurationMS: durationMS}
 		s.repo.Append(ctx, id, domain.EventFailed, failed)
 		s.publisher.Publish(ctx, event.Event{Type: domain.EventFailed, Payload: failed})
 		return mo.Err[domain.Challenge](ErrIncorrectAnswer)
@@ -77,7 +79,15 @@ func (s *Service) Verify(ctx context.Context, id bson.ObjectID, answer int) mo.R
 
 	verified := challenge
 	verified.Verified = true
-	if r := s.repo.Append(ctx, id, domain.EventVerified, domain.VerifiedPayload{ID: id}); r.IsError() {
+	verified.VerifiedAt = &now
+	verified.DurationMS = durationMS
+	payload := domain.VerifiedPayload{
+		ID:         id,
+		IssuedAt:   challenge.IssuedAt,
+		VerifiedAt: now,
+		DurationMS: durationMS,
+	}
+	if r := s.repo.Append(ctx, id, domain.EventVerified, payload); r.IsError() {
 		return mo.Err[domain.Challenge](r.Error())
 	}
 	s.publisher.Publish(ctx, event.Event{Type: domain.EventVerified, Payload: verified})

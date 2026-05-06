@@ -93,13 +93,17 @@ func (r *MongoRepository) FindChallenge(ctx context.Context, id bson.ObjectID) m
 	return mo.Ok(c)
 }
 
-func (r *MongoRepository) MarkVerified(ctx context.Context, id bson.ObjectID) mo.Result[struct{}] {
+func (r *MongoRepository) MarkVerified(ctx context.Context, c domain.Challenge) mo.Result[struct{}] {
 	db, err := r.db()
 	if err != nil {
 		return mo.Err[struct{}](err)
 	}
-	filter := bson.D{{Key: "_id", Value: id}}
-	update := bson.D{{Key: "$set", Value: bson.D{{Key: "verified", Value: true}}}}
+	filter := bson.D{{Key: "_id", Value: c.ID}}
+	update := bson.D{{Key: "$set", Value: bson.D{
+		{Key: "verified", Value: true},
+		{Key: "verified_at", Value: c.VerifiedAt},
+		{Key: "duration_ms", Value: c.DurationMS},
+	}}}
 	if _, err := db.Collection("captcha_challenges").UpdateOne(ctx, filter, update); err != nil {
 		return mo.Err[struct{}](err)
 	}
