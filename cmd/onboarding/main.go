@@ -28,14 +28,6 @@ import (
 	"todoe/internal/messaging"
 )
 
-type multiPublisher struct{ publishers []event.Publisher }
-
-func (m *multiPublisher) Publish(ctx context.Context, e event.Event) {
-	for _, p := range m.publishers {
-		p.Publish(ctx, e)
-	}
-}
-
 func fakeCreditScore(email string) (int, bool) {
 	h := fnv.New32a()
 	h.Write([]byte(email))
@@ -93,12 +85,12 @@ func main() {
 	userBus.Subscribe(userdomain.EventProfileCompleted, userProjection)
 	userBus.Subscribe(userdomain.EventContactUpdated, userProjection)
 
-	userPublisher := &multiPublisher{publishers: []event.Publisher{
+	userService := userapplication.NewService(
+		userRepo,
 		userBus,
+		messaging.NewPublisher(ch, messaging.OnboardingExchange),
 		messaging.NewPublisher(ch, messaging.UserExchange),
-	}}
-
-	userService := userapplication.NewService(userRepo, userPublisher, messaging.NewPublisher(ch, messaging.OnboardingExchange))
+	)
 	userHandler := userhttp.NewHandler(userService)
 
 	// Credit scoring runs in-process: on email_verified → score → RecordCreditScore
@@ -117,8 +109,8 @@ func main() {
 
 	// Welcome logging: onboarding milestones via local event bus
 	userBus.Subscribe(userdomain.EventRegistered, func(_ context.Context, e event.Event) error {
-		user, _ := e.Payload.(userdomain.User)
-		slog.Info("step 1/4: verification email sent", "to", user.Email, "name", user.Name, "token", user.VerificationToken)
+		registered, _ := e.Payload.(userdomain.RegisteredLocalPayload)
+		slog.Info("step 1/4: verification email sent", "to", registered.User.Email, "name", registered.User.Name, "token", registered.VerificationToken)
 		return nil
 	})
 	userBus.Subscribe(userdomain.EventEmailVerified, func(_ context.Context, e event.Event) error {

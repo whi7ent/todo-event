@@ -16,10 +16,10 @@ import (
 )
 
 var (
-	ErrInvalidCredentials   = errors.New("invalid email or password")
-	ErrEmailAlreadyExists   = errors.New("email already registered")
-	ErrSessionNotFound      = errors.New("session not found")
-	ErrSessionExpired       = errors.New("session has expired")
+	ErrInvalidCredentials = errors.New("invalid email or password")
+	ErrEmailAlreadyExists = errors.New("email already registered")
+	ErrSessionNotFound    = errors.New("session not found")
+	ErrSessionExpired     = errors.New("session has expired")
 )
 
 const sessionTTL = 24 * time.Hour
@@ -55,7 +55,7 @@ func (s *Service) RegisterCredential(ctx context.Context, email, password string
 	return mo.Ok(cred)
 }
 
-func (s *Service) ActivateUser(ctx context.Context, userID, email, name string) mo.Result[domain.Credential] {
+func (s *Service) ActivateUser(ctx context.Context, userID, email string) mo.Result[domain.Credential] {
 	tempPassword := bson.NewObjectID().Hex()
 	hash, err := bcrypt.GenerateFromPassword([]byte(tempPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -71,7 +71,7 @@ func (s *Service) ActivateUser(ctx context.Context, userID, email, name string) 
 	if r := s.repo.CreateCredential(ctx, cred); r.IsError() {
 		return mo.Err[domain.Credential](r.Error())
 	}
-	slog.Info("auth: user activated — credential created", "email", email, "name", name, "temp_password", tempPassword)
+	slog.Info("auth: user activated — credential created", "email", email, "temp_password", tempPassword)
 	return mo.Ok(cred)
 }
 

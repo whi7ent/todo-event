@@ -10,8 +10,13 @@ import (
 
 func NewProjectionHandler(repo *MySQLRepository) func(context.Context, event.Event) error {
 	return func(ctx context.Context, e event.Event) error {
-		user, ok := e.Payload.(domain.User)
-		if !ok {
+		var user domain.User
+		switch p := e.Payload.(type) {
+		case domain.User:
+			user = p
+		case domain.RegisteredLocalPayload:
+			user = p.User
+		default:
 			return fmt.Errorf("unexpected payload type %T", e.Payload)
 		}
 		result := repo.Upsert(ctx, user)

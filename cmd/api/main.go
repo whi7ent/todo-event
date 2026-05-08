@@ -103,7 +103,7 @@ func main() {
 			slog.Error("api: user.activated unmarshal", "err", err)
 			return
 		}
-		if r := authenService.ActivateUser(context.Background(), p.UserID, p.Email, p.Name); r.IsError() {
+		if r := authenService.ActivateUser(context.Background(), p.UserID, p.Email); r.IsError() {
 			slog.Error("api: user.activated credential creation failed", "err", r.Error())
 		}
 	}); err != nil {

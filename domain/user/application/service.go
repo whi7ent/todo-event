@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -23,15 +25,31 @@ var (
 )
 
 type Service struct {
-	repo         port.Repository
-	publisher    port.Publisher
-	amqPublisher port.Publisher
+	repo                port.Repository
+	publisher           port.Publisher
+	onboardingPublisher port.Publisher
+	userEventsPublisher port.Publisher
 }
 
 var _ port.UseCase = (*Service)(nil)
 
-func NewService(repo port.Repository, publisher port.Publisher, amqPublisher port.Publisher) *Service {
-	return &Service{repo: repo, publisher: publisher, amqPublisher: amqPublisher}
+func NewService(repo port.Repository, publisher, onboardingPublisher, userEventsPublisher port.Publisher) *Service {
+	return &Service{
+		repo:                repo,
+		publisher:           publisher,
+		onboardingPublisher: onboardingPublisher,
+		userEventsPublisher: userEventsPublisher,
+	}
+}
+
+func hashVerificationToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func verificationTokenMatches(stored, token string) bool {
+	hashed := hashVerificationToken(token)
+	return stored == hashed || stored == token
 }
 
 func (s *Service) Register(ctx context.Context, name, email string) mo.Result[domain.User] {
@@ -43,7 +61,13 @@ func (s *Service) Register(ctx context.Context, name, email string) mo.Result[do
 	}
 	id := uuid.NewString()
 	token := uuid.NewString()
-	payload := domain.RegisteredPayload{Name: name, Email: email, VerificationToken: token}
+	tokenHash := hashVerificationToken(token)
+	payload := domain.RegisteredPayload{
+		UserID:                id,
+		Name:                  name,
+		Email:                 email,
+		VerificationTokenHash: tokenHash,
+	}
 	if r := s.repo.Append(ctx, id, domain.EventRegistered, payload); r.IsError() {
 		return mo.Err[domain.User](r.Error())
 	}
@@ -52,11 +76,20 @@ func (s *Service) Register(ctx context.Context, name, email string) mo.Result[do
 		Name:              name,
 		Email:             email,
 		Status:            domain.StatusRegistered,
-		VerificationToken: token,
+		VerificationToken: tokenHash,
 		CreatedAt:         time.Now(),
 	}
-	s.publisher.Publish(ctx, event.Event{Type: domain.EventRegistered, Payload: user})
-	s.amqPublisher.Publish(ctx, event.Event{Type: domain.EventRegistered, Payload: user})
+	s.publisher.Publish(ctx, event.Event{
+		Type: domain.EventRegistered,
+		Payload: domain.RegisteredLocalPayload{
+			User:              user,
+			VerificationToken: token,
+		},
+	})
+	s.onboardingPublisher.Publish(ctx, event.Event{
+		Type:    domain.EventRegistered,
+		Payload: domain.UserIDPayload{UserID: user.ID},
+	})
 	return mo.Ok(user)
 }
 
@@ -66,7 +99,7 @@ func (s *Service) VerifyEmail(ctx context.Context, id, token string) mo.Result[d
 		return mo.Err[domain.User](current.Error())
 	}
 	u := current.MustGet()
-	if u.VerificationToken != token {
+	if !verificationTokenMatches(u.VerificationToken, token) {
 		return mo.Err[domain.User](ErrInvalidToken)
 	}
 	next := u.WithEmailVerified()
@@ -123,6 +156,10 @@ func (s *Service) UpdateContact(ctx context.Context, id, name, email, bio string
 		return mo.Err[domain.User](r.Error())
 	}
 	s.publisher.Publish(ctx, event.Event{Type: domain.EventContactUpdated, Payload: next})
+	s.onboardingPublisher.Publish(ctx, event.Event{
+		Type:    domain.EventContactUpdated,
+		Payload: domain.UserIDPayload{UserID: next.ID},
+	})
 	return mo.Ok(next)
 }
 
@@ -145,19 +182,18 @@ func (s *Service) CompleteProfile(ctx context.Context, id, bio string) mo.Result
 	}
 	s.publisher.Publish(ctx, event.Event{Type: domain.EventProfileCompleted, Payload: next})
 	s.publisher.Publish(ctx, event.Event{
-		Type: domain.EventUserActivated,
-		Payload: domain.UserActivatedPayload{
-			UserID: next.ID,
-			Email:  next.Email,
-			Name:   next.Name,
-		},
+		Type:    domain.EventUserActivated,
+		Payload: domain.UserIDPayload{UserID: next.ID},
 	})
-	s.amqPublisher.Publish(ctx, event.Event{
+	s.onboardingPublisher.Publish(ctx, event.Event{
+		Type:    domain.EventUserActivated,
+		Payload: domain.UserIDPayload{UserID: next.ID},
+	})
+	s.userEventsPublisher.Publish(ctx, event.Event{
 		Type: domain.EventUserActivated,
 		Payload: domain.UserActivatedPayload{
 			UserID: next.ID,
 			Email:  next.Email,
-			Name:   next.Name,
 		},
 	})
 	return mo.Ok(next)

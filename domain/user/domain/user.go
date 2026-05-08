@@ -30,16 +30,17 @@ type User struct {
 	Email             string           `db:"email"              json:"email"`
 	Bio               string           `db:"bio"                json:"bio"`
 	Status            OnboardingStatus `db:"status"             json:"status"`
-	VerificationToken string           `db:"verification_token" json:"verification_token"`
+	VerificationToken string           `db:"verification_token" json:"-"`
 	CreditScore       int              `db:"credit_score"       json:"credit_score"`
 	CreditApproved    bool             `db:"credit_approved"    json:"credit_approved"`
 	CreatedAt         time.Time        `db:"created_at"         json:"created_at"`
 }
 
 type RegisteredPayload struct {
-	Name              string `json:"name"`
-	Email             string `json:"email"`
-	VerificationToken string `json:"verification_token"`
+	UserID                string `json:"user_id"`
+	Name                  string `json:"name"`
+	Email                 string `json:"email"`
+	VerificationTokenHash string `json:"verification_token_hash"`
 }
 
 type EmailVerifiedPayload struct {
@@ -60,7 +61,6 @@ type ProfileCompletedPayload struct {
 type UserActivatedPayload struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
-	Name   string `json:"name"`
 }
 
 type ContactUpdatedPayload struct {
@@ -76,6 +76,15 @@ type UserEvent struct {
 	Type        string          `db:"type"         json:"type"`
 	Payload     json.RawMessage `db:"payload"      json:"payload"`
 	CreatedAt   time.Time       `db:"created_at"   json:"created_at"`
+}
+
+type RegisteredLocalPayload struct {
+	User              User
+	VerificationToken string
+}
+
+type UserIDPayload struct {
+	UserID string `json:"user_id"`
 }
 
 func (u User) WithEmailVerified() User {
